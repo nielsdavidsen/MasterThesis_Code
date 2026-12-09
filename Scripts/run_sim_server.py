@@ -30,6 +30,9 @@ def parse_args():
                         help="Number of steps between saving simulation state (default: 100)")
     parser.add_argument("--dt", type=float, default=0.05,
                         help="Time step for simulation (default: 0.05)")
+    parser.add_argument("--sim-time", type=float, default=None,
+                        help="Stop once the pickle for step round(SIM_TIME/dt) has been written, i.e. after "
+                             "SIM_TIME of simulated time, independent of dt (default: no limit)")
     parser.add_argument("--name", type=str, default=None,
                         help="Name of the output folder (default: <model>-<date>)")
     parser.add_argument("--platform", type=int, default=0,
@@ -89,7 +92,7 @@ def main():
 
     # Initialize the simulator with the specified parameters
     from CellModeller.Simulator import Simulator
-    sim = Simulator(modname, args.dt, outputDirName=args.name,
+    sim = Simulator(modname, args.d3t, outputDirName=args.name,
                     clPlatformNum=args.platform, clDeviceNum=args.device, saveOutput=True)
     # Saved in every pickle, so loading one rebuilds the model (and its grid) with the same parameters
     sim.modelParams = model_params
@@ -101,6 +104,10 @@ def main():
     # Stopping point: stay a margin below the preallocated max_cells. One step can add ~1-3% more
     # cells, and CLBacterium silently skips divisions once its buffers are full.
     cell_limit = args.max_cells - max(256, int(0.05 * args.max_cells))
+
+    # Last step to run when stopping on simulated time. Simulator.step() writes the pickle for
+    # stepNum and then increments it, so stepNum > end_step means that pickle is on disk
+    end_step = int(round(args.sim_time / args.dt)) if args.sim_time is not None else None
 
     print("Starting simulation with max_cells=%d (stopping at %d cells), max_time=%d seconds"
           % (args.max_cells, cell_limit, args.max_time))
@@ -116,6 +123,11 @@ def main():
         # Check if the maximum amount of time has been reached
         if args.max_time is not None and time_elapsed >= args.max_time:
             print("Reached maximum simulation time of %d seconds." % args.max_time)
+            break
+
+        # Check if the simulated time has been reached
+        if end_step is not None and sim.stepNum > end_step:
+            print("Reached simulated time %g (step %d, dt = %g)." % (args.sim_time, end_step, args.dt))
             break
 
         # Check if the maximum number of cells has been reached
