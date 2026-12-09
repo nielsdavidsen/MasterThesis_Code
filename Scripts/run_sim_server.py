@@ -5,6 +5,9 @@ import sys
 
 # Home folder on every OS (expanduser gives C:\Users\<name> on Windows, /home/<name> on Linux)
 DEFAULT_OUT_ROOT = '~/cellmodeller'
+# Wall-clock limit in hours (5 min) used when neither --max-time nor --sim-time is given. Both limits are
+# in hours so they share a unit: the models' rates are per hour, so simulated time is in hours too
+DEFAULT_MAX_TIME = 5 / 60
 
 def parse_args():
     '''
@@ -22,8 +25,10 @@ def parse_args():
     # Change default when running on server
     parser.add_argument("--max-cells", type=int, default=10*int(1e4),
                         help="Maximum number of cells to simulate (default: 100,000)")
-    parser.add_argument("--max-time", type=int, default=600,
-                        help="Maximum simulation time in seconds (default: 600s i.e. 10 min)")
+    parser.add_argument("--max-time", type=float, default=None,
+                        help="Maximum wall-clock time in HOURS, fx. 0.25 for 15 min. If neither --max-time nor "
+                             "--sim-time is given it defaults to %.4g h (5 min); with only --sim-time there is no "
+                             "wall-clock limit; with both, whichever is reached first stops the run" % DEFAULT_MAX_TIME)
     parser.add_argument("--out-root", type=str, default=DEFAULT_OUT_ROOT,
                         help="Root directory for simulation output (default: %s)" % DEFAULT_OUT_ROOT)
     parser.add_argument("--pickle-steps", type=int, default=100,
@@ -31,8 +36,9 @@ def parse_args():
     parser.add_argument("--dt", type=float, default=0.05,
                         help="Time step for simulation (default: 0.05)")
     parser.add_argument("--sim-time", type=float, default=None,
-                        help="Stop once the pickle for step round(SIM_TIME/dt) has been written, i.e. after "
-                             "SIM_TIME of simulated time, independent of dt (default: no limit)")
+                        help="Simulated time in HOURS (the models' time unit). Stop once the pickle for step "
+                             "round(SIM_TIME/dt) has been written, i.e. after SIM_TIME hours of simulated time, independent of dt (default: no limit). "
+                             "See --max-time for how the two limits combine")
     parser.add_argument("--name", type=str, default=None,
                         help="Name of the output folder (default: <model>-<date>)")
     parser.add_argument("--platform", type=int, default=0,
@@ -58,6 +64,10 @@ def list_devices():
 
 def main():
     args = parse_args()
+
+    # With no stopping time given at all, fall back to the default wall-clock limit
+    if args.max_time is None and args.sim_time is None:
+        args.max_time = DEFAULT_MAX_TIME
 
     # Set the maximum number of cells as an environment variable for the model to read
     os.environ['MAX_CELLS'] = str(args.max_cells)
@@ -92,7 +102,7 @@ def main():
 
     # Initialize the simulator with the specified parameters
     from CellModeller.Simulator import Simulator
-    sim = Simulator(modname, args.d3t, outputDirName=args.name,
+    sim = Simulator(modname, args.dt, outputDirName=args.name,
                     clPlatformNum=args.platform, clDeviceNum=args.device, saveOutput=True)
     # Saved in every pickle, so loading one rebuilds the model (and its grid) with the same parameters
     sim.modelParams = model_params
@@ -109,8 +119,10 @@ def main():
     # stepNum and then increments it, so stepNum > end_step means that pickle is on disk
     end_step = int(round(args.sim_time / args.dt)) if args.sim_time is not None else None
 
-    print("Starting simulation with max_cells=%d (stopping at %d cells), max_time=%d seconds"
-          % (args.max_cells, cell_limit, args.max_time))
+    max_time_str = '%g h (%.0f s)' % (args.max_time, 3600 * args.max_time) if args.max_time is not None else 'no limit'
+    sim_time_str = '%g h' % args.sim_time if args.sim_time is not None else 'no limit'
+    print("Starting simulation with max_cells=%d (stopping at %d cells), max_time=%s, sim_time=%s"
+          % (args.max_cells, cell_limit, max_time_str, sim_time_str))
     print("Writing output to: %s" % sim.outputDirPath)
 
 
@@ -118,16 +130,16 @@ def main():
     start = time.time()
     while True:
         n_cells = len(sim.cellStates)
-        time_elapsed = time.time() - start
+        time_elapsed = (time.time() - start) / 3600   # hours, the unit of --max-time
 
         # Check if the maximum amount of time has been reached
         if args.max_time is not None and time_elapsed >= args.max_time:
-            print("Reached maximum simulation time of %d seconds." % args.max_time)
+            print("Reached maximum wall-clock time of %g h." % args.max_time)
             break
 
         # Check if the simulated time has been reached
         if end_step is not None and sim.stepNum > end_step:
-            print("Reached simulated time %g (step %d, dt = %g)." % (args.sim_time, end_step, args.dt))
+            print("Reached simulated time %g h (step %d, dt = %g)." % (args.sim_time, end_step, args.dt))
             break
 
         # Check if the maximum number of cells has been reached

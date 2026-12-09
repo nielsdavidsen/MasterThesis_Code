@@ -9,9 +9,11 @@
 #
 # Usage: Scripts/paramSweep.sh MODEL [options]
 #   MODEL          mixed_annulus, colliding_front or antibiotic_test
-#   -t SECONDS     max wall-clock time per run (default: 300, antibiotic_test: 3600)
-#   -T TIME        simulated time per run, stops every run at the same model time whatever its dt
-#                  (default: no limit, antibiotic_test: 1)
+#   -t HOURS       max wall-clock time per run, fx. 0.25 for 15 min (default: unset)
+#   -T HOURS       simulated time per run, stops every run at the same model time whatever its dt
+#                  (default: unset, antibiotic_test: 1)
+#                  Stopping: with only -t or only -T that one governs, with both the first reached
+#                  stops the run, with neither run_sim_server.py's default of 5 min wall-clock applies
 #   -c N           max cells per run (default: 200000, antibiotic_test: 500). For antibiotic_test this
 #                  also sets the grid size, keep it the same in every run you want to compare
 #   -k NAME        name of the outer loop parameter (default: S_R / ANTIBIOTIC_DIFF / dt depending on MODEL)
@@ -21,12 +23,12 @@
 #   -p NAME=VALUE  extra model parameter, passed on as --param, can be repeated
 #                  (e.g. -p ANTIBIOTIC_DEG=0.1, the degradation rate by resistant cells, default 0.05)
 #   -e STEPS       pickle every STEPS steps (default: 100)
-#   -i TIME        pickle every TIME of simulated time instead, steps = TIME/dt per run, so runs with
+#   -i HOURS       pickle every HOURS of simulated time instead, steps = HOURS/dt per run, so runs with
 #                  different dt save at the same times (default: unset, antibiotic_test: 0.05)
 #   -n             dry run: only print the commands
 #
 # Examples:
-#   Scripts/paramSweep.sh mixed_annulus -t 60 -v "10 100" -a "5 10"
+#   Scripts/paramSweep.sh mixed_annulus -t 0.5 -v "10 100" -a "5 10"
 #   Scripts/paramSweep.sh colliding_front -k W_R -v "15 30 60" -p HEIGHT=300 -p ANTIBIOTIC_DEG=0.1
 #   Scripts/paramSweep.sh antibiotic_test -v "0.05 0.01 0.005" -T 2 -i 0.1
 
@@ -35,7 +37,7 @@ PYTHON=${PYTHON:-$HOME/.local/share/mamba/envs/cellmodeller-thesis/bin/python}
 OUT_ROOT=${OUT_ROOT:-$HOME/cellmodeller}
 
 # Defaults
-MAX_TIME=300
+MAX_TIME=
 MAX_CELLS=200000
 ANTIBIOTICS="10"
 SEEDS="1"
@@ -46,7 +48,7 @@ EXTRA_PARAMS=()
 DRY_RUN=0
 
 usage() {
-    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -55,7 +57,7 @@ case "$MODEL" in
     mixed_annulus)   LOOP_PARAM=S_R;   LOOP_VALUES="2 10 100 1000 10000" ;;
     colliding_front) LOOP_PARAM=ANTIBIOTIC_DIFF; LOOP_VALUES="1600 2000 2400" ;;
     antibiotic_test) LOOP_PARAM=dt; LOOP_VALUES="0.05 0.025 0.01 0.005 0.0025"
-                     ANTIBIOTICS="5"; MAX_CELLS=500; MAX_TIME=3600; SIM_TIME=1; PICKLE_INTERVAL=0.05 ;;
+                     ANTIBIOTICS="5"; MAX_CELLS=500; SIM_TIME=1; PICKLE_INTERVAL=0.05 ;;
     *) usage ;;
 esac
 shift
@@ -114,9 +116,11 @@ n_runs=0
 for v in $LOOP_VALUES; do for ab in $ANTIBIOTICS; do for seed in $SEEDS; do
     n_runs=$((n_runs + 1))
 done; done; done
-echo "Sweep $SWEEP: $n_runs runs of up to $MAX_TIME s ($LOOP_PARAM = $LOOP_VALUES; ANTIBIOTIC = $ANTIBIOTICS; SEED = $SEEDS)"
-[ -n "$SIM_TIME" ] && echo "Simulated time per run: $SIM_TIME"
-[ -n "$PICKLE_INTERVAL" ] && echo "Pickle every $PICKLE_INTERVAL of simulated time"
+echo "Sweep $SWEEP: $n_runs runs ($LOOP_PARAM = $LOOP_VALUES; ANTIBIOTIC = $ANTIBIOTICS; SEED = $SEEDS)"
+[ -n "$MAX_TIME" ] && echo "Max wall-clock time per run: $MAX_TIME h"
+[ -n "$SIM_TIME" ] && echo "Simulated time per run: $SIM_TIME h"
+[ -z "$MAX_TIME$SIM_TIME" ] && echo "No -t or -T given: run_sim_server.py's default wall-clock limit applies"
+[ -n "$PICKLE_INTERVAL" ] && echo "Pickle every $PICKLE_INTERVAL h of simulated time"
 echo "Output: $SWEEP_DIR"
 [ $DRY_RUN -eq 0 ] && mkdir -p "$SWEEP_DIR/logs"
 
@@ -138,10 +142,12 @@ for v in $LOOP_VALUES; do
             [ -n "$PICKLE_INTERVAL" ] && pickle_steps=$(whole_multiple "$PICKLE_INTERVAL" "$dt")
             sim_time_arg=()
             [ -n "$SIM_TIME" ] && sim_time_arg=(--sim-time "$SIM_TIME")
+            max_time_arg=()
+            [ -n "$MAX_TIME" ] && max_time_arg=(--max-time "$MAX_TIME")
 
             cmd=("$PYTHON" Scripts/run_sim_server.py "Project/$MODEL.py"
-                 --max-time "$MAX_TIME" --max-cells "$MAX_CELLS" --pickle-steps "$pickle_steps"
-                 ${sim_time_arg[@]+"${sim_time_arg[@]}"}
+                 --max-cells "$MAX_CELLS" --pickle-steps "$pickle_steps"
+                 ${max_time_arg[@]+"${max_time_arg[@]}"} ${sim_time_arg[@]+"${sim_time_arg[@]}"}
                  --out-root "$OUT_ROOT" --name "$SWEEP/$run"
                  "${loop_arg[@]}" --param "ANTIBIOTIC=$ab" --param "SEED=$seed"
                  ${EXTRA_PARAMS[@]+"${EXTRA_PARAMS[@]}"})
