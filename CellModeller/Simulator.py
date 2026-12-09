@@ -407,7 +407,6 @@ visualised.
         if self.sig and self.integ:
             data['sigGrid'] = self.integ.signalLevel
             data['sigData'] = self.integ.cellSigLevels
-            data['sigGrid'] = self.integ.signalLevel
             if hasattr(self.integ, 'greensSum'):
                 # Sum of the diffusion kernel actually used (1 = mass conserving), see CLCrankNicIntegrator
                 data['greensSum'] = self.integ.greensSum
